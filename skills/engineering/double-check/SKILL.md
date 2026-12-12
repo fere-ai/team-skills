@@ -8,14 +8,14 @@ license: MIT
 metadata:
   audience: engineering
   author: Pranav Prakash
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Double Check
 
-Before declaring a change complete, verify it against five dimensions and eliminate three failure modes. Do not skip this because the change "looked simple" — simple changes silently break callers most often.
+Before declaring a change complete, verify it against six dimensions and eliminate three failure modes. Do not skip this because the change "looked simple" — simple changes silently break callers most often.
 
-## The five checks
+## The six checks
 
 1. **Upstream + downstream logic, flow, and contract**
    - Upstream: every caller/producer that feeds this code (function args, API request shape, DB row, queue message, prior pipeline step). Did you change a signature, return type, schema, status code, or event payload that a caller relies on?
@@ -24,7 +24,8 @@ Before declaring a change complete, verify it against five dimensions and elimin
 
 2. **Sad paths + happy paths**
    - Happy path: the primary intended flow with valid input.
-   - Sad paths: invalid/missing input, timeouts, network/DB errors, empty results, permission denial, partial failure, retries, concurrent access, unicode/edge-case data. For each new or touched branch, ask "what happens when this fails?" and confirm it's handled (not just that it doesn't crash on the happy path).
+   - Sad paths: invalid/missing input, timeouts, network/DB errors, empty results, permission denial, partial failure, retries, concurrent access, unicode/edge-case data, and stored state written by older code or another writer. For each new or touched branch, ask "what happens when this fails?" and confirm it's handled (not just that it doesn't crash on the happy path).
+   - Background loops: a job that logs a failing row and moves on retries that row forever. Confirm a row that keeps failing is capped or alerted on, not only logged.
 
 3. **No regression**
    - Diff your change against what existed before: does prior behavior other callers depended on still hold?
@@ -40,6 +41,14 @@ Before declaring a change complete, verify it against five dimensions and elimin
    - Internal docs: always update. Write or refresh a wiki-style page for what shipped. Find the repo's existing docs/wiki tree and update it there — do not start a parallel docs pile.
    - User-facing docs: update only when a user, operator-customer, or public API consumer can see the change (behavior, copy, settings, permissions, help, changelog, public API). If they cannot, skip and state why.
    - A page that only restates the diff is not done. It must say what shipped, why, and what impact it has. Load [references/docs.md](references/docs.md) for the page shape and the user-facing decision.
+
+6. **Stored data** (when the change touches a model, column, migration, SQL, JSON field, cache key or message schema)
+   - List every shape each touched field can hold in production today, including values written by older code, other writers and past migrations. The type hint is what the code expects, not what is stored.
+   - "Empty" has one spelling (SQL `NULL` vs JSON `null`, `NULL` vs `""`, `NULL` vs `[]`), enforced on write and accepted on read.
+   - Every SQL function or operator used on the field (`COALESCE`, JSON `||`, `->>`, `NULL` comparisons, aggregates over no rows) gives the right result for each shape, not only the expected one.
+   - Rows already stored in a bad shape are handled by readers or fixed by a migration, and the change says which.
+   - Write and merge paths are tested against the real database engine, not only mocks.
+   - Load [references/stored-data.md](references/stored-data.md) for the shapes, operator traps and library defaults to check.
 
 ## The three failure modes to eliminate
 
@@ -62,6 +71,11 @@ Verification Progress:
 - [ ] Re-read original request/goal and confirmed full + correct scope
 - [ ] Internal wiki page written or updated (what / why / impact)
 - [ ] User-facing docs updated, or skip reason recorded
+- [ ] Stored data: listed every shape of each touched field (incl. older and other writers)
+- [ ] Stored data: SQL functions/operators checked against each shape; one spelling for "empty"
+- [ ] Stored data: bad rows already stored are handled by readers or a migration
+- [ ] Stored data: write/merge paths tested against the real database engine
+- [ ] Background loops: a row that keeps failing is capped or alerted, not only logged
 - [ ] Searched for loose ends (TODOs, unhandled branches, missing config/docs)
 - [ ] Searched for dead ends (unreachable code, stale callers, orphaned code)
 - [ ] Ran relevant tests/lints; fixed or explained any failures
@@ -72,6 +86,8 @@ Verification Progress:
 **Step 2 — Trace contracts.** For each changed function signature, API route, DB column, or message schema, search the codebase (grep) for all call sites/consumers. Read each one — don't assume it's fine.
 
 **Step 3 — Walk the paths.** For each changed branch of logic, explicitly state (to yourself or in your response) the happy path and at least one sad path, and confirm both are handled.
+
+**Step 3b — Stored data.** If the change reads or writes stored state, load [references/stored-data.md](references/stored-data.md) and work through it for each touched field. Skip only when no stored state is touched, and say so.
 
 **Step 4 — Regression pass.** Ask: "what worked before this change that might not work now?" Check related/sibling code, not just the lines you touched.
 
@@ -85,4 +101,4 @@ Verification Progress:
 
 ## Reporting
 
-When you finish, state plainly which of the five checks and three failure modes you verified, where the internal wiki page lives, and whether user-facing docs were updated or skipped (with the reason). Flag anything you could not fully verify (e.g. no test coverage existed, a downstream service you can't run locally). Do not claim "done" without having walked through this list.
+When you finish, state plainly which of the six checks and three failure modes you verified, where the internal wiki page lives, and whether user-facing docs were updated or skipped (with the reason). Flag anything you could not fully verify (e.g. no test coverage existed, a downstream service you can't run locally). Do not claim "done" without having walked through this list.
